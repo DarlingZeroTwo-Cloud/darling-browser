@@ -382,5 +382,6 @@ namespace CardboardXR.Demos.Browser
         // Android MotionEvent ACTION_* constants.
         const int MotionEventActionDown = 0;
         const int MotionEventActionUp = 1;
+        const int MotionEventActionCancel = 3;
     }
 }
