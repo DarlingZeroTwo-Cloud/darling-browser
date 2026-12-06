@@ -32,8 +32,10 @@ namespace ProjectBootstrap
                 return;
             }
 
-            var regular = FontAsset("Roboto-Regular.ttf", "Roboto Regular SDF", null);
-            var medium = FontAsset("Roboto-Medium.ttf", "Roboto Medium SDF", null);
+            // Chinese fonts: the UI is localized to Chinese, and Roboto has no CJK glyphs (every
+            // Chinese character renders as a box). Noto Sans CJK SC covers Simplified Chinese.
+            var regular = FontAsset("NotoSansCJKsc-Regular.otf", "Noto Sans CJK SC Regular SDF", null);
+            var medium = FontAsset("NotoSansCJKsc-Medium.otf", "Noto Sans CJK SC Medium SDF", null);
             var icons = FontAsset("MaterialIconsRound-Regular.otf", "Material Icons SDF", M3Icons.AllGlyphs());
             var round = RoundSprite();
             if (assets == null)
