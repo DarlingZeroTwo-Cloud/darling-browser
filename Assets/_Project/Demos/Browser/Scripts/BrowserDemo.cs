@@ -1,6 +1,7 @@
 using CardboardXR.Browser;
 using UnityEngine.InputSystem;
 using CardboardXR.Demos;
+using CardboardXR.Hands;
 using CardboardXR.Stereo;
 using CardboardXR.UI;
 using TMPro;
@@ -37,6 +38,7 @@ namespace CardboardXR.Demos.Browser
         float m_Distance = k_WindowDistance;
         float m_HeightOffset;
         float m_Tilt;
+        float m_Scale = 1f;
 
         DarlingBrowserView m_Browser;
         CoreServices m_Core;
@@ -50,13 +52,22 @@ namespace CardboardXR.Demos.Browser
         M3Button m_Reload;
         M3Button m_Home;
         TMP_Text m_Status;
+        HandMeshView m_HandMesh;
 
         // Touch state for the page, so a drag scrolls and a tap clicks.
         bool m_PointerDown;
         Vector2 m_PointerPagePos;
         Vector2 m_PointerDownPos;
+        Vector2 m_PointerDownScreen;
         float m_PointerDownTime;
         bool m_Moved;
+
+        // A fast downward flick on the page reloads it (pull-to-refresh). These set how fast and how
+        // far down a release has to be, in screen pixels and seconds, to count as a swipe and not a
+        // scroll drag.
+        const float k_SwipeDownMinPixels = 180f;
+        const float k_SwipeDownMaxSeconds = 0.45f;
+        const float k_SwipeDownStraightness = 1.6f; // |dy| must beat |dx| by this to read as "down".
 
         public override void OnDemoEnter(CoreServices core)
         {
@@ -69,6 +80,7 @@ namespace CardboardXR.Demos.Browser
             m_Browser.UrlChanged += OnUrlChanged;
 
             BuildWindow();
+            BuildHandMesh();
             Debug.Log("[Browser] Entered");
         }
 
@@ -103,6 +115,7 @@ namespace CardboardXR.Demos.Browser
 
             BuildToolbar();
             BuildBottomBar();
+            BuildResizeArc();
 
             // The floating keyboard, built below the window and shown when the address bar is tapped.
             m_Keyboard = gameObject.AddComponent<VRKeyboard>();
@@ -141,6 +154,75 @@ namespace CardboardXR.Demos.Browser
             M3.IconButton("上倾", bar, "rotate_left", M3Button.Variant.Text, new Vector2(x, 0f), () => TiltWindow(k_TiltStep));
             x += 56f;
             M3.IconButton("下倾", bar, "rotate_right", M3Button.Variant.Text, new Vector2(x, 0f), () => TiltWindow(-k_TiltStep));
+        }
+
+        // The bottom-right resize arc: a quarter-arc of size dots the user drags across to scale the
+        // window. The dot under the pointer sets the size, so one drag sweeps from small to large.
+        // Inner dots are smaller, outer dots larger, laid out along an arc in the window's corner.
+        void BuildResizeArc()
+        {
+            var arc = WorldUi.CreateGroup("缩放弧", m_Window);
+            arc.anchorMin = new Vector2(1f, 0f);
+            arc.anchorMax = new Vector2(1f, 0f);
+            arc.pivot = new Vector2(1f, 0f);
+            arc.anchoredPosition = new Vector2(-24f, 56f);
+
+            // Five dots along a quarter arc, from nearest (smallest) to farthest (largest).
+            const int steps = 5;
+            const float radius = 132f;
+            const float startAngle = 90f;   // straight up from the corner
+            const float sweep = 90f;        // to straight left, hugging the corner
+            for (var i = 0; i < steps; i++)
+            {
+                var t = steps == 1 ? 0f : i / (float)(steps - 1);
+                var angle = (startAngle - sweep * t) * Mathf.Deg2Rad;
+                var dotPos = new Vector2(Mathf.Cos(angle) * radius, Mathf.Sin(angle) * radius);
+                var target = 0.6f + 0.2f * i; // 0.6x .. 1.4x
+                M3.Button($"缩放 {target:F1}x", arc, "·", M3Button.Variant.Tonal,
+                    dotPos, () => ScaleWindow(target), null, 44f);
+            }
+
+            // A label so the control's purpose is clear at a glance.
+            M3.Text("缩放标签", arc, "拖动调大小", M3Theme.Type.LabelLarge,
+                new Vector2(-96f, 150f), new Vector2(150f, 20f), M3Theme.OnSurfaceVariant);
+        }
+
+        // Sets the window's size to a multiple of its base. The page texture stretches with it.
+        void ScaleWindow(float scale)
+        {
+            m_Scale = Mathf.Clamp(scale, 0.5f, 1.8f);
+            m_Window.localScale = Vector3.one * m_Scale;
+            WorldUi.PlaceInFront(m_Window, m_Core.Head, m_Distance, k_WindowPitch + m_Tilt, 0f);
+            m_Window.localPosition += Vector3.up * m_HeightOffset;
+        }
+
+        // Builds the 3DoF hand mesh: a PinchHandSource turns the rear-camera pinch sensor's landmarks
+        // into 3D joints, and a HandMeshView draws them as a smooth mesh in front of the user. This is
+        // what gives the browser a visible, skinned-looking hand without ARCore.
+        void BuildHandMesh()
+        {
+            var pinchInput = m_Core.PinchInput;
+            var sensor = pinchInput != null ? pinchInput.Sensor : null;
+            if (sensor == null)
+            {
+                Debug.LogWarning("[Browser] No pinch sensor; hand mesh disabled");
+                return;
+            }
+            var camera = m_Core.Head != null && m_Core.Head.GetComponent<Camera>() != null
+                ? m_Core.Head.GetComponent<Camera>() : Camera.main;
+
+            var source = gameObject.AddComponent<PinchHandSource>();
+            source.Configure(sensor, camera);
+
+            m_HandMesh = gameObject.AddComponent<HandMeshView>();
+            var material = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+            if (material.shader == null || !material.shader.isSupported)
+                material = new Material(Shader.Find("Sprites/Default"));
+            // URP's unlit colors by _BaseColor; the legacy fallback colors by _Color.
+            var skin = new Color(1f, 0.82f, 0.66f, 0.85f); // A warm skin tone.
+            if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", skin);
+            else material.color = skin;
+            m_HandMesh.Configure(source, m_Core.Passthrough, material);
         }
 
         // Moves the window nearer (+) or farther (-) and up (+) or down (-), and tilts it.
@@ -269,6 +351,14 @@ namespace CardboardXR.Demos.Browser
                 {
                     if (m_PointerDown)
                     {
+                        // A fast downward flick reloads the page (pull-to-refresh), ahead of the tap
+                        // and drag cases.
+                        if (IsSwipeDown(primary.position.ReadValue()))
+                        {
+                            m_Browser.Reload();
+                            m_PointerDown = false;
+                            return;
+                        }
                         // A tap (press and release without much movement) clicks the page.
                         if (!m_Moved && PagePointFromScreen(primary.position.ReadValue(), out var tapPoint))
                             m_Browser.InjectTouch(MotionEventActionUp, tapPoint.x, tapPoint.y);
@@ -285,6 +375,7 @@ namespace CardboardXR.Demos.Browser
                     m_PointerDown = true;
                     m_PointerDownPos = pagePoint;
                     m_PointerPagePos = pagePoint;
+                    m_PointerDownScreen = position;
                     m_PointerDownTime = Time.unscaledTime;
                     m_Moved = false;
                     m_Browser.InjectTouch(MotionEventActionDown, pagePoint.x, pagePoint.y);
@@ -316,6 +407,7 @@ namespace CardboardXR.Demos.Browser
                 m_PointerDown = true;
                 m_PointerDownPos = mousePoint;
                 m_PointerPagePos = mousePoint;
+                m_PointerDownScreen = mp;
                 m_PointerDownTime = Time.unscaledTime;
                 m_Moved = false;
                 m_Browser.InjectTouch(MotionEventActionDown, mousePoint.x, mousePoint.y);
@@ -339,7 +431,10 @@ namespace CardboardXR.Demos.Browser
             }
             else if (mouse.leftButton.wasReleasedThisFrame && m_PointerDown)
             {
-                if (!m_Moved)
+                // A fast downward flick reloads the page, matching the touch path.
+                if (IsSwipeDown(mp))
+                    m_Browser.Reload();
+                else if (!m_Moved)
                     m_Browser.InjectTouch(MotionEventActionUp, mousePoint.x, mousePoint.y);
                 m_PointerDown = false;
             }
@@ -383,5 +478,16 @@ namespace CardboardXR.Demos.Browser
         const int MotionEventActionDown = 0;
         const int MotionEventActionUp = 1;
         const int MotionEventActionCancel = 3;
+
+        // Whether a release was a fast downward flick from where the pointer went down. Touchscreen
+        // and mouse screen positions both have y increasing upward, so "down" is a negative dy.
+        bool IsSwipeDown(Vector2 releaseScreen)
+        {
+            var delta = releaseScreen - m_PointerDownScreen;
+            var elapsed = Time.unscaledTime - m_PointerDownTime;
+            return delta.y <= -k_SwipeDownMinPixels
+                && elapsed <= k_SwipeDownMaxSeconds
+                && -delta.y >= Mathf.Abs(delta.x) * k_SwipeDownStraightness;
+        }
     }
 }

@@ -42,6 +42,9 @@ namespace CardboardXR.Hands
         // Whether pinching clicks: always, unless the "pinch 0" launch option says otherwise.
         public bool IsOn => m_On;
 
+        // The camera-feed pinch sensor this runs in 3DoF, for a hand mesh drawn from the same feed.
+        public PinchSensor Sensor => m_Sensor;
+
         void Awake()
         {
             m_On = LaunchOptions.GetInt("pinch", 1) != 0;

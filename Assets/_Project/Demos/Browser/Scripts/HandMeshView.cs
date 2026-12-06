@@ -35,10 +35,12 @@ namespace CardboardXR.Hands
         const float k_PalmLength = 0.055f;
         const float k_PalmThickness = 0.012f;
 
-        [SerializeField] HandTracker m_Tracker;
-        [Tooltip("The hand hides while this shows the camera image.")]
         [SerializeField] PassthroughController m_Passthrough;
         [SerializeField] Material m_Material;
+
+        // The tracked hand's joints. Set with Configure: either the 6DoF HandTracker or the 3DoF
+        // PinchHandSource (rear camera, no ARCore), which the browser uses.
+        IHandJointsSource m_Source;
 
         Mesh m_Mesh;
         Vector3[] m_Vertices;
@@ -50,6 +52,14 @@ namespace CardboardXR.Hands
         int m_PalmVertexCount;
 
         public Mesh Mesh => m_Mesh;
+
+        // Wires the joint source this mesh follows. Call before the first LateUpdate.
+        public void Configure(IHandJointsSource source, PassthroughController passthrough, Material material)
+        {
+            m_Source = source;
+            if (passthrough != null) m_Passthrough = passthrough;
+            if (material != null) m_Material = material;
+        }
 
         void Start()
         {
@@ -145,13 +155,13 @@ namespace CardboardXR.Hands
 
         void LateUpdate()
         {
-            var tracking = m_Tracker != null && m_Tracker.IsTracking;
+            var tracking = m_Source != null && m_Source.IsTracking;
             var passthroughOn = m_Passthrough != null && m_Passthrough.IsOn;
             SetShown(tracking && !passthroughOn);
             if (!m_Shown)
                 return;
 
-            var joints = m_Tracker.Joints;
+            var joints = m_Source.Joints;
             for (var f = 0; f < k_Fingers.Length; f++)
                 UpdateFinger(f, joints);
             UpdatePalm(joints);
