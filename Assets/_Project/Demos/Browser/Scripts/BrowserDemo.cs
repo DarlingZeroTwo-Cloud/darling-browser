@@ -1,0 +1,306 @@
+using CardboardXR.Demos;
+using CardboardXR.Stereo;
+using CardboardXR.UI;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace CardboardXR.Demos.Browser
+{
+    // Browser: a virtual window showing a live web page, with a Chinese toolbar. The window is a
+    // Material panel carrying a RawImage of the offscreen WebView's texture (DarlingBrowserView); the
+    // toolbar above it is Chinese Material UI. Touches and hand pinches on the window are turned into
+    // Android touch events on the page, and a drag scrolls it.
+    //
+    // Runs in 3DoF: it needs no ARCore, no passthrough and no room scan, so it works on phones
+    // without Google Play Services for AR. The head tracker's gyro fusion aims the window.
+    public class BrowserDemo : Demo
+    {
+        // Window geometry, in dp (the panel is laid out in dp at its distance). The page is drawn
+        // into a texture of m_SurfaceWidth x m_SurfaceHeight and stretched over the window.
+        [SerializeField] int m_SurfaceWidth = 1280;
+        [SerializeField] int m_SurfaceHeight = 800;
+        [SerializeField] string m_StartUrl = "https://www.baidu.com";
+
+        // Where the window sits and how big it is, in the head's frame.
+        const float k_WindowDistance = 2.2f;
+        const float k_WindowPitch = -6f;
+        static readonly Vector2 k_WindowSize = new(900f, 560f);
+
+        DarlingBrowserView m_Browser;
+        CoreServices m_Core;
+        RectTransform m_Window;
+        RawImage m_PageImage;
+        RectTransform m_AddressBarRect;
+        TMP_InputField m_AddressField;
+        M3Button m_Back;
+        M3Button m_Forward;
+        M3Button m_Reload;
+        M3Button m_Home;
+        TMP_Text m_Status;
+
+        // Touch state for the page, so a drag scrolls and a tap clicks.
+        bool m_PointerDown;
+        Vector2 m_PointerPagePos;
+        Vector2 m_PointerDownPos;
+        float m_PointerDownTime;
+        bool m_Moved;
+
+        public override void OnDemoEnter(CoreServices core)
+        {
+            m_Core = core;
+            m_Browser = GetComponent<DarlingBrowserView>();
+            if (m_Browser == null)
+                m_Browser = gameObject.AddComponent<DarlingBrowserView>();
+
+            m_Browser.PageFinished += OnPageFinished;
+            m_Browser.UrlChanged += OnUrlChanged;
+
+            BuildWindow();
+            Debug.Log("[Browser] Entered");
+        }
+
+        public override void OnDemoExit(CoreServices core)
+        {
+            if (m_Browser != null)
+            {
+                m_Browser.PageFinished -= OnPageFinished;
+                m_Browser.UrlChanged -= OnUrlChanged;
+            }
+            Debug.Log("[Browser] Exited");
+        }
+
+        // Builds the virtual window: a Material panel with the page texture filling it, and a Chinese
+        // toolbar above the page.
+        void BuildWindow()
+        {
+            m_Window = WorldUi.Panel("浏览器窗口", transform, k_WindowSize, k_WindowDistance, M3Theme.Surface);
+            WorldUi.PlaceInFront(m_Window, m_Core.Head, k_WindowDistance, k_WindowPitch);
+
+            // The page itself: a RawImage showing the WebView texture, filling the window below the
+            // toolbar. It is the raycast target, so touches and gaze on it become page input.
+            var pageRect = WorldUi.CreateGroup("页面", m_Window);
+            pageRect.anchorMin = new Vector2(0f, 0f);
+            pageRect.anchorMax = new Vector2(1f, 1f);
+            pageRect.offsetMin = new Vector2(0f, 0f);
+            pageRect.offsetMax = new Vector2(0f, -56f);
+
+            m_PageImage = pageRect.gameObject.AddComponent<RawImage>();
+            m_PageImage.texture = m_Browser.Texture;
+            m_PageImage.raycastTarget = true;
+
+            BuildToolbar();
+
+            m_Status = M3.Text("状态", m_Window, "正在加载…", M3Theme.Type.BodyMedium,
+                new Vector2(0f, -20f), new Vector2(600f, 18f), M3Theme.OnSurfaceVariant);
+        }
+
+        // The Chinese toolbar across the top of the window: back, forward, refresh, home, and the
+        // address bar.
+        void BuildToolbar()
+        {
+            var toolbar = WorldUi.CreateGroup("工具栏", m_Window);
+            toolbar.anchorMin = new Vector2(0f, 1f);
+            toolbar.anchorMax = new Vector2(1f, 1f);
+            toolbar.offsetMin = new Vector2(0f, -56f);
+            toolbar.offsetMax = new Vector2(0f, 0f);
+
+            float x = -420f;
+            m_Back = M3.IconButton("后退", toolbar, "arrow_back", M3Button.Variant.Text, new Vector2(x, 0f), () =>
+            {
+                m_Browser.GoBack();
+            });
+            x += 48f;
+            m_Forward = M3.IconButton("前进", toolbar, "arrow_forward", M3Button.Variant.Text, new Vector2(x, 0f), () =>
+            {
+                m_Browser.GoForward();
+            });
+            x += 48f;
+            m_Reload = M3.IconButton("刷新", toolbar, "refresh", M3Button.Variant.Text, new Vector2(x, 0f), () =>
+            {
+                m_Browser.Reload();
+            });
+            x += 48f;
+            m_Home = M3.IconButton("主页", toolbar, "home", M3Button.Variant.Text, new Vector2(x, 0f), () =>
+            {
+                m_Browser.LoadUrl(m_Browser.GetCurrentUrl().Length > 0 ? "https://www.baidu.com" : m_StartUrl);
+            });
+
+            // The address bar: a rounded field the user can type a URL or a search into.
+            m_AddressBarRect = WorldUi.CreateGroup("地址栏", toolbar, new Vector2(150f, 0f), new Vector2(500f, 40f));
+            M3.Surface("地址栏背景", m_AddressBarRect, Vector2.zero, new Vector2(500f, 40f),
+                M3Theme.SurfaceContainerHighest, M3Theme.k_ShapeFull);
+
+            m_AddressField = CreateAddressField("地址输入", m_AddressBarRect, new Vector2(0f, 0f), new Vector2(480f, 36f));
+            m_AddressField.text = m_Browser.GetCurrentUrl();
+            m_AddressField.onEndEdit.AddListener(address =>
+            {
+                if (!string.IsNullOrWhiteSpace(address))
+                    m_Browser.LoadUrl(address);
+            });
+        }
+
+        // Builds a Material-style text field for the address bar. M3 has no input field, so this
+        // assembles one from a transparent TextMeshProUGUI over the field's surface.
+        TMP_InputField CreateAddressField(string name, RectTransform parent, Vector2 position, Vector2 size)
+        {
+            var rect = WorldUi.CreateGroup(name, parent, position, size);
+            var text = rect.gameObject.AddComponent<TextMeshProUGUI>();
+            var assets = M3Assets.Instance;
+            if (assets != null && assets.Regular != null)
+                text.font = assets.Regular;
+            text.fontSize = 14f;
+            text.color = M3Theme.OnSurface;
+            text.alignment = TextAlignmentOptions.Left;
+            text.textWrappingMode = TextWrappingModes.NoWrap;
+            text.overflowMode = TextOverflowModes.Ellipsis;
+            text.raycastTarget = true;
+            text.margin = new Vector4(16f, 0f, 16f, 0f);
+
+            var field = rect.gameObject.AddComponent<TMP_InputField>();
+            field.textComponent = text;
+            field.targetGraphic = null;
+            field.textViewport = rect;
+            field.text = "";
+            field.characterLimit = 512;
+            return field;
+        }
+
+        void OnPageFinished(string title)
+        {
+            if (m_Status != null)
+                m_Status.text = title;
+            if (m_AddressField != null && !m_Browser.IsLoading)
+                m_AddressField.text = m_Browser.GetCurrentUrl();
+        }
+
+        void OnUrlChanged(string url)
+        {
+            if (m_AddressField != null)
+                m_AddressField.text = url;
+            if (m_Back != null) m_Back.Interactable = true;
+            if (m_Forward != null) m_Forward.Interactable = true;
+        }
+
+        void Update()
+        {
+            if (m_Core == null || m_Browser == null || !m_Browser.IsAvailable)
+                return;
+
+            HandlePageInput();
+        }
+
+        // Turns touches on the page into Android touch events at the matching page pixel. A tap
+        // clicks, a drag scrolls. The head gaze picks the point when there is no touch.
+        void HandlePageInput()
+        {
+            Vector2 pagePoint;
+            bool hasPoint;
+
+            if (Input.touchCount > 0)
+            {
+                var touch = Input.GetTouch(0);
+                hasPoint = PagePointFromScreen(touch.position, out pagePoint);
+                if (!hasPoint) return;
+
+                switch (touch.phase)
+                {
+                    case TouchPhase.Began:
+                        m_PointerDown = true;
+                        m_PointerDownPos = pagePoint;
+                        m_PointerPagePos = pagePoint;
+                        m_PointerDownTime = Time.unscaledTime;
+                        m_Moved = false;
+                        m_Browser.InjectTouch(MotionEventActionDown, pagePoint.x, pagePoint.y);
+                        break;
+                    case TouchPhase.Moved:
+                        if (m_PointerDown)
+                        {
+                            var delta = pagePoint - m_PointerPagePos;
+                            if (delta.sqrMagnitude > 4f) m_Moved = true;
+                            // Dragging up on the window scrolls the page down, as on a phone.
+                            m_Browser.ScrollBy((int)delta.x, (int)delta.y);
+                            m_PointerPagePos = pagePoint;
+                        }
+                        break;
+                    case TouchPhase.Ended:
+                        if (m_PointerDown && !m_Moved)
+                            m_Browser.InjectTouch(MotionEventActionUp, pagePoint.x, pagePoint.y);
+                        m_PointerDown = false;
+                        break;
+                    case TouchPhase.Canceled:
+                        m_PointerDown = false;
+                        break;
+                }
+                return;
+            }
+
+            // No touch: mouse input, mapped the same way, for testing in the editor.
+            if (Input.GetMouseButtonDown(0))
+            {
+                hasPoint = PagePointFromScreen(Input.mousePosition, out pagePoint);
+                if (!hasPoint) return;
+                m_PointerDown = true;
+                m_PointerDownPos = pagePoint;
+                m_PointerPagePos = pagePoint;
+                m_PointerDownTime = Time.unscaledTime;
+                m_Moved = false;
+                m_Browser.InjectTouch(MotionEventActionDown, pagePoint.x, pagePoint.y);
+            }
+            else if (Input.GetMouseButton(0) && m_PointerDown)
+            {
+                hasPoint = PagePointFromScreen(Input.mousePosition, out pagePoint);
+                if (!hasPoint) return;
+                var delta = pagePoint - m_PointerPagePos;
+                if (delta.sqrMagnitude > 4f) m_Moved = true;
+                m_Browser.ScrollBy((int)delta.x, (int)delta.y);
+                m_PointerPagePos = pagePoint;
+            }
+            else if (Input.GetMouseButtonUp(0) && m_PointerDown)
+            {
+                hasPoint = PagePointFromScreen(Input.mousePosition, out pagePoint);
+                if (hasPoint && !m_Moved)
+                    m_Browser.InjectTouch(MotionEventActionUp, pagePoint.x, pagePoint.y);
+                m_PointerDown = false;
+            }
+        }
+
+        // Converts a screen point to a page pixel, if it lands on the page image. Returns false when
+        // the point is off the window (on the toolbar or elsewhere).
+        bool PagePointFromScreen(Vector3 screenPoint, out Vector2 pagePoint)
+        {
+            pagePoint = Vector2.zero;
+            if (m_PageImage == null) return false;
+
+            var camera = m_Core.Head != null && m_Core.Head.GetComponent<Camera>() != null
+                ? m_Core.Head.GetComponent<Camera>() : Camera.main;
+            if (camera == null) return false;
+
+            var results = new UnityEngine.EventSystems.RaycastResult[8];
+            var eventData = new UnityEngine.EventSystems.PointerEventData(
+                UnityEngine.EventSystems.EventSystem.current)
+            {
+                position = new Vector2(screenPoint.x, screenPoint.y)
+            };
+            UnityEngine.EventSystems.EventSystem.current.RaycastAll(eventData, results);
+            foreach (var result in results)
+            {
+                if (result.gameObject != m_PageImage.gameObject) continue;
+                Vector2 local;
+                RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                    m_PageImage.rectTransform, screenPoint, camera, out local);
+                var rect = m_PageImage.rectTransform.rect;
+                var normalized = new Vector2(
+                    (local.x - rect.x) / rect.width,
+                    (local.y - rect.y) / rect.height);
+                pagePoint = m_Browser.PanelPointToPage(normalized);
+                return true;
+            }
+            return false;
+        }
+
+        // Android MotionEvent ACTION_* constants.
+        const int MotionEventActionDown = 0;
+        const int MotionEventActionUp = 1;
+    }
+}
