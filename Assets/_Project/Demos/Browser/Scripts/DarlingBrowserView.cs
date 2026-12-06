@@ -35,6 +35,17 @@ namespace CardboardXR.Browser
         public int SurfaceHeight => surfaceSize.y;
         public bool IsAvailable => created && browser != null;
 
+        // Whether the current page is still loading, for the toolbar's progress state.
+        public bool IsLoading
+        {
+            get
+            {
+                if (!IsAvailable) return false;
+                try { return browser.CallStatic<bool>("IsLoading"); }
+                catch { return false; }
+            }
+        }
+
         void Start()
         {
             CreateSurface();

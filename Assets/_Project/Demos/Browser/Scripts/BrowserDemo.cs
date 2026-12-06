@@ -128,7 +128,7 @@ namespace CardboardXR.Demos.Browser
             });
 
             // The address bar: a rounded field the user can type a URL or a search into.
-            m_AddressBarRect = WorldUi.CreateGroup("地址栏", toolbar, new Vector2(150f, 0f), new Vector2(500f, 40f));
+            m_AddressBarRect = M3.Group("地址栏", toolbar, new Vector2(150f, 0f), new Vector2(500f, 40f));
             M3.Surface("地址栏背景", m_AddressBarRect, Vector2.zero, new Vector2(500f, 40f),
                 M3Theme.SurfaceContainerHighest, M3Theme.k_ShapeFull);
 
@@ -145,7 +145,7 @@ namespace CardboardXR.Demos.Browser
         // assembles one from a transparent TextMeshProUGUI over the field's surface.
         TMP_InputField CreateAddressField(string name, RectTransform parent, Vector2 position, Vector2 size)
         {
-            var rect = WorldUi.CreateGroup(name, parent, position, size);
+            var rect = M3.Group(name, parent, position, size);
             var text = rect.gameObject.AddComponent<TextMeshProUGUI>();
             var assets = M3Assets.Instance;
             if (assets != null && assets.Regular != null)
@@ -277,7 +277,7 @@ namespace CardboardXR.Demos.Browser
                 ? m_Core.Head.GetComponent<Camera>() : Camera.main;
             if (camera == null) return false;
 
-            var results = new UnityEngine.EventSystems.RaycastResult[8];
+            var results = new System.Collections.Generic.List<UnityEngine.EventSystems.RaycastResult>();
             var eventData = new UnityEngine.EventSystems.PointerEventData(
                 UnityEngine.EventSystems.EventSystem.current)
             {
