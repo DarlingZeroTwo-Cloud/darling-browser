@@ -1,3 +1,4 @@
+using CardboardXR.Browser;
 using CardboardXR.Demos;
 using CardboardXR.Stereo;
 using CardboardXR.UI;
