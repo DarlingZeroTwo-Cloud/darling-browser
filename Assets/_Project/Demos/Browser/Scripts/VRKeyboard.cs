@@ -43,7 +43,7 @@ namespace CardboardXR.Browser
             var y = 110f;
             foreach (var line in lines)
             {
-                var rowGroup = WorldUi.CreateGroup("按键行", m_Panel, new Vector2(0f, y), new Vector2(700f, 60f));
+                var rowGroup = M3.Group("按键行", m_Panel, new Vector2(0f, y), new Vector2(700f, 60f));
                 var chars = line.ToCharArray();
                 var startX = -(chars.Length * 62f) / 2f;
                 for (var i = 0; i < chars.Length; i++)
@@ -57,7 +57,7 @@ namespace CardboardXR.Browser
             }
 
             // Bottom row: space, backspace, done.
-            var bottom = WorldUi.CreateGroup("功能键", m_Panel, new Vector2(0f, y), new Vector2(700f, 60f));
+            var bottom = M3.Group("功能键", m_Panel, new Vector2(0f, y), new Vector2(700f, 60f));
             M3.Button("空格", bottom, "空格", M3Button.Variant.Tonal, new Vector2(-160f, 0f), () => TypeChar(" "), null, 160f);
             M3.IconButton("退格", bottom, "backspace", M3Button.Variant.Tonal, new Vector2(40f, 0f), Backspace);
             M3.Button("完成", bottom, "完成", M3Button.Variant.Filled, new Vector2(200f, 0f), () =>
@@ -93,6 +93,10 @@ namespace CardboardXR.Browser
                 m_Panel.gameObject.SetActive(false);
         }
 
-        public void Toggle() => IsShown ? Hide() : Show();
+        public void Toggle()
+        {
+            if (IsShown) Hide();
+            else Show();
+        }
     }
 }
