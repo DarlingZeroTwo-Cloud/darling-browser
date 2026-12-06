@@ -1,4 +1,5 @@
 using CardboardXR.Browser;
+using UnityEngine.InputSystem;
 using CardboardXR.Demos;
 using CardboardXR.Stereo;
 using CardboardXR.UI;
@@ -43,6 +44,7 @@ namespace CardboardXR.Demos.Browser
         RawImage m_PageImage;
         RectTransform m_AddressBarRect;
         TMP_InputField m_AddressField;
+        VRKeyboard m_Keyboard;
         M3Button m_Back;
         M3Button m_Forward;
         M3Button m_Reload;
@@ -101,6 +103,17 @@ namespace CardboardXR.Demos.Browser
 
             BuildToolbar();
             BuildBottomBar();
+
+            // The floating keyboard, built below the window and shown when the address bar is tapped.
+            m_Keyboard = gameObject.AddComponent<VRKeyboard>();
+            m_Keyboard.Build(m_Window, m_AddressField, () =>
+            {
+                var address = m_AddressField.text;
+                if (!string.IsNullOrWhiteSpace(address))
+                    m_Browser.LoadUrl(address);
+            });
+            // Tapping the address bar opens the floating keyboard instead of the system one.
+            m_AddressField.onSelect.AddListener(_ => m_Keyboard.Show());
 
             m_Status = M3.Text("状态", m_Window, "正在加载…", M3Theme.Type.BodyMedium,
                 new Vector2(0f, -20f), new Vector2(600f, 18f), M3Theme.OnSurfaceVariant);
@@ -213,6 +226,9 @@ namespace CardboardXR.Demos.Browser
             field.textViewport = rect;
             field.text = "";
             field.characterLimit = 512;
+            // Read-only: the floating keyboard edits it, and a read-only field does not summon the
+            // system keyboard that would cover the stereo view.
+            field.readOnly = true;
             return field;
         }
 
@@ -241,76 +257,90 @@ namespace CardboardXR.Demos.Browser
         }
 
         // Turns touches on the page into Android touch events at the matching page pixel. A tap
-        // clicks, a drag scrolls. The head gaze picks the point when there is no touch.
+        // clicks, a drag scrolls. Uses the Input System (the project's active input handling), not
+        // the legacy UnityEngine.Input, which throws when the Input System package is active.
         void HandlePageInput()
         {
-            Vector2 pagePoint;
-            bool hasPoint;
-
-            if (Input.touchCount > 0)
+            var touchscreen = Touchscreen.current;
+            if (touchscreen != null)
             {
-                var touch = Input.GetTouch(0);
-                hasPoint = PagePointFromScreen(touch.position, out pagePoint);
-                if (!hasPoint) return;
-
-                switch (touch.phase)
+                var primary = touchscreen.primaryTouch;
+                if (!primary.press.isPressed)
                 {
-                    case TouchPhase.Began:
-                        m_PointerDown = true;
-                        m_PointerDownPos = pagePoint;
-                        m_PointerPagePos = pagePoint;
-                        m_PointerDownTime = Time.unscaledTime;
-                        m_Moved = false;
-                        m_Browser.InjectTouch(MotionEventActionDown, pagePoint.x, pagePoint.y);
-                        break;
-                    case TouchPhase.Moved:
-                        if (m_PointerDown)
-                        {
-                            var delta = pagePoint - m_PointerPagePos;
-                            if (delta.sqrMagnitude > 4f) m_Moved = true;
-                            // Dragging up on the window scrolls the page down, as on a phone.
-                            m_Browser.ScrollBy((int)delta.x, (int)delta.y);
-                            m_PointerPagePos = pagePoint;
-                        }
-                        break;
-                    case TouchPhase.Ended:
-                        if (m_PointerDown && !m_Moved)
-                            m_Browser.InjectTouch(MotionEventActionUp, pagePoint.x, pagePoint.y);
+                    if (m_PointerDown)
+                    {
+                        // A tap (press and release without much movement) clicks the page.
+                        if (!m_Moved && PagePointFromScreen(primary.position.ReadValue(), out var tapPoint))
+                            m_Browser.InjectTouch(MotionEventActionUp, tapPoint.x, tapPoint.y);
                         m_PointerDown = false;
-                        break;
-                    case TouchPhase.Canceled:
-                        m_PointerDown = false;
-                        break;
+                    }
+                    return;
+                }
+
+                var position = primary.position.ReadValue();
+                if (!PagePointFromScreen(position, out var pagePoint)) return;
+
+                if (primary.press.wasPressedThisFrame)
+                {
+                    m_PointerDown = true;
+                    m_PointerDownPos = pagePoint;
+                    m_PointerPagePos = pagePoint;
+                    m_PointerDownTime = Time.unscaledTime;
+                    m_Moved = false;
+                    m_Browser.InjectTouch(MotionEventActionDown, pagePoint.x, pagePoint.y);
+                }
+                else if (m_PointerDown)
+                {
+                    var delta = pagePoint - m_PointerPagePos;
+                    if (delta.sqrMagnitude > 4f)
+                    {
+                        m_Moved = true;
+                        // Dragging scrolls the page. Cancel the down first so the page doesn't click.
+                        m_Browser.InjectTouch(MotionEventActionCancel, m_PointerPagePos.x, m_PointerPagePos.y);
+                    }
+                    if (m_Moved)
+                        m_Browser.ScrollBy((int)delta.x, (int)delta.y);
+                    m_PointerPagePos = pagePoint;
                 }
                 return;
             }
 
             // No touch: mouse input, mapped the same way, for testing in the editor.
-            if (Input.GetMouseButtonDown(0))
+            var mouse = Mouse.current;
+            if (mouse == null) return;
+            var mp = mouse.position.ReadValue();
+            if (!PagePointFromScreen(mp, out var mousePoint)) { m_PointerDown = false; return; }
+
+            if (mouse.leftButton.wasPressedThisFrame)
             {
-                hasPoint = PagePointFromScreen(Input.mousePosition, out pagePoint);
-                if (!hasPoint) return;
                 m_PointerDown = true;
-                m_PointerDownPos = pagePoint;
-                m_PointerPagePos = pagePoint;
+                m_PointerDownPos = mousePoint;
+                m_PointerPagePos = mousePoint;
                 m_PointerDownTime = Time.unscaledTime;
                 m_Moved = false;
-                m_Browser.InjectTouch(MotionEventActionDown, pagePoint.x, pagePoint.y);
+                m_Browser.InjectTouch(MotionEventActionDown, mousePoint.x, mousePoint.y);
             }
-            else if (Input.GetMouseButton(0) && m_PointerDown)
+            else if (mouse.leftButton.isPressed && m_PointerDown)
             {
-                hasPoint = PagePointFromScreen(Input.mousePosition, out pagePoint);
-                if (!hasPoint) return;
-                var delta = pagePoint - m_PointerPagePos;
-                if (delta.sqrMagnitude > 4f) m_Moved = true;
-                m_Browser.ScrollBy((int)delta.x, (int)delta.y);
-                m_PointerPagePos = pagePoint;
+                var delta = mousePoint - m_PointerPagePos;
+                if (delta.sqrMagnitude > 4f)
+                {
+                    if (!m_Moved)
+                    {
+                        m_Moved = true;
+                        m_Browser.InjectTouch(MotionEventActionCancel, m_PointerPagePos.x, m_PointerPagePos.y);
+                    }
+                }
+                if (m_Moved)
+                {
+                    m_Browser.ScrollBy((int)delta.x, (int)delta.y);
+                    m_PointerPagePos = mousePoint;
+                }
             }
-            else if (Input.GetMouseButtonUp(0) && m_PointerDown)
+            else if (mouse.leftButton.wasReleasedThisFrame && m_PointerDown)
             {
-                hasPoint = PagePointFromScreen(Input.mousePosition, out pagePoint);
-                if (hasPoint && !m_Moved)
-                    m_Browser.InjectTouch(MotionEventActionUp, pagePoint.x, pagePoint.y);
+                if (!m_Moved)
+                    m_Browser.InjectTouch(MotionEventActionUp, mousePoint.x, mousePoint.y);
                 m_PointerDown = false;
             }
         }
