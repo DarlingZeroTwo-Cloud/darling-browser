@@ -27,6 +27,15 @@ namespace CardboardXR.Demos.Browser
         const float k_WindowDistance = 2.2f;
         const float k_WindowPitch = -6f;
         static readonly Vector2 k_WindowSize = new(900f, 560f);
+        // Steps for the bottom bar's move and tilt buttons.
+        const float k_DistanceStep = 0.25f;
+        const float k_MoveStep = 0.06f;
+        const float k_TiltStep = 5f;
+
+        // The window's current placement, changed by the bottom bar.
+        float m_Distance = k_WindowDistance;
+        float m_HeightOffset;
+        float m_Tilt;
 
         DarlingBrowserView m_Browser;
         CoreServices m_Core;
@@ -91,9 +100,49 @@ namespace CardboardXR.Demos.Browser
             m_PageImage.raycastTarget = true;
 
             BuildToolbar();
+            BuildBottomBar();
 
             m_Status = M3.Text("状态", m_Window, "正在加载…", M3Theme.Type.BodyMedium,
                 new Vector2(0f, -20f), new Vector2(600f, 18f), M3Theme.OnSurfaceVariant);
+        }
+
+        // The bottom navigation bar: move the window nearer or farther, raise or lower it, and tilt
+        // it. Each button nudges the window; the user can drag repeatedly to keep adjusting.
+        void BuildBottomBar()
+        {
+            var bar = WorldUi.CreateGroup("下方导航条", m_Window);
+            bar.anchorMin = new Vector2(0f, 0f);
+            bar.anchorMax = new Vector2(1f, 0f);
+            bar.offsetMin = new Vector2(0f, 0f);
+            bar.offsetMax = new Vector2(0f, 48f);
+
+            float x = -360f;
+            M3.IconButton("拉远", bar, "zoom_out", M3Button.Variant.Text, new Vector2(x, 0f), () => MoveWindow(0f, 0f, k_DistanceStep));
+            x += 56f;
+            M3.IconButton("拉近", bar, "zoom_in", M3Button.Variant.Text, new Vector2(x, 0f), () => MoveWindow(0f, 0f, -k_DistanceStep));
+            x += 72f;
+            M3.IconButton("上移", bar, "arrow_upward", M3Button.Variant.Text, new Vector2(x, 0f), () => MoveWindow(0f, k_MoveStep, 0f));
+            x += 56f;
+            M3.IconButton("下移", bar, "arrow_downward", M3Button.Variant.Text, new Vector2(x, 0f), () => MoveWindow(0f, -k_MoveStep, 0f));
+            x += 72f;
+            M3.IconButton("上倾", bar, "rotate_left", M3Button.Variant.Text, new Vector2(x, 0f), () => TiltWindow(k_TiltStep));
+            x += 56f;
+            M3.IconButton("下倾", bar, "rotate_right", M3Button.Variant.Text, new Vector2(x, 0f), () => TiltWindow(-k_TiltStep));
+        }
+
+        // Moves the window nearer (+) or farther (-) and up (+) or down (-), and tilts it.
+        void MoveWindow(float yaw, float up, float distance)
+        {
+            m_Distance = Mathf.Clamp(m_Distance + distance, 1f, 4f);
+            m_HeightOffset = Mathf.Clamp(m_HeightOffset + up, -0.6f, 0.6f);
+            WorldUi.PlaceInFront(m_Window, m_Core.Head, m_Distance, k_WindowPitch + m_Tilt, 0f);
+            m_Window.localPosition += Vector3.up * m_HeightOffset;
+        }
+
+        void TiltWindow(float tilt)
+        {
+            m_Tilt = Mathf.Clamp(m_Tilt + tilt, -30f, 30f);
+            WorldUi.PlaceInFront(m_Window, m_Core.Head, m_Distance, k_WindowPitch + m_Tilt, 0f);
         }
 
         // The Chinese toolbar across the top of the window: back, forward, refresh, home, and the
