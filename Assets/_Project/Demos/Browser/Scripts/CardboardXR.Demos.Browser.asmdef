@@ -8,6 +8,7 @@
         "CardboardXR.Interaction",
         "UnityEngine.UI",
         "CardboardXR.UI",
+        "Unity.InputSystem",
         "Unity.TextMeshPro"
     ],
     "includePlatforms": [],
