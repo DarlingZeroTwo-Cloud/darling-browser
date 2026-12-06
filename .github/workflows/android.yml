@@ -1,0 +1,70 @@
+# Builds an unsigned Android .apk on every push to main and on version tags (v0.0.1), uploads it as
+# a workflow artifact, and attaches it to the tag's GitHub release. Unsigned: enable "install from
+# unknown sources" on the phone to install it.
+#
+# One-time setup: repo Settings > Secrets and variables > Actions, add UNITY_LICENSE (the contents of
+# a Unity .ulf), UNITY_EMAIL and UNITY_PASSWORD. See https://game.ci/docs/github/activation
+#
+# The build runs the project's own ProjectBootstrap.StereoBuilder.BuildAndroid, which builds the Core,
+# lobby and demo scenes. ARCore is optional (see Assets/XR/Settings/ARCoreSettings.asset), so the app
+# installs and runs on phones without Google Play Services for AR: it falls back to 3DoF there.
+#
+# Third-party actions are pinned to full commit SHAs (the comment is the tag it was resolved from).
+name: Android APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # game-ci runs Unity in Docker and only passes its own env vars in, so write the version into
+      # ProjectSettings directly. The tag pattern above guarantees three numbers.
+      - name: Set version from tag
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          sed -i -E "s/^( *)bundleVersion: .*/\1bundleVersion: $VERSION/" ProjectSettings/ProjectSettings.asset
+          grep -q "^ *bundleVersion: $VERSION\$" ProjectSettings/ProjectSettings.asset || { echo "::error::bundleVersion not set"; exit 1; }
+
+      # Builds the arm64 APK through the project's own build method. ARCore is optional, so the APK
+      # installs and runs on phones without Google Play Services for AR (3DoF fallback there).
+      - uses: game-ci/unity-builder@4423ee75828dff56037d1d1cfdac6b68e3a6ba00 # v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          unityVersion: 6000.6.8f1
+          targetPlatform: Android
+          buildMethod: ProjectBootstrap.StereoBuilder.BuildAndroid
+          buildsPath: Builds
+          allowDirtyBuild: true
+
+      # The APK is written to Builds/CardboardXR.apk (see StereoBuilder.AndroidApk).
+      - name: Check the APK was produced
+        run: |
+          test -f Builds/CardboardXR.apk || { echo "::error::CardboardXR.apk not produced"; exit 1; }
+          ls -lh Builds/CardboardXR.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: CardboardXR-android-arm64
+          path: Builds/CardboardXR.apk
+          if-no-files-found: error
+
+      # Adds the .apk to the tag's release, creating it if missing.
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: 'Builds/CardboardXR.apk'
